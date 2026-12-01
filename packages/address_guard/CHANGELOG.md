@@ -6,6 +6,12 @@ All notable changes to `address_guard` are recorded here. The format follows
 
 ## Unreleased
 
+## 0.2.2 - 2026-12-01
+
+### Changed
+
+- README: shorter maintainer line.
+
 ## 0.2.1 - 2026-11-20
 
 Less wiring between a wallet and the checks, and the confirm step in any design system.
