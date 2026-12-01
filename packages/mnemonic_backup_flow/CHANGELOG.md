@@ -6,6 +6,12 @@ All notable changes to `mnemonic_backup_flow` are recorded here. The format foll
 
 ## Unreleased
 
+## 0.3.2 - 2026-12-01
+
+### Changed
+
+- README: shorter maintainer line.
+
 ## 0.3.1 - 2026-11-20
 
 The steps in any design system, and a full pub.dev score. Apps need no code change.
