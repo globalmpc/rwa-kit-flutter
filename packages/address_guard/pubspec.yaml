@@ -1,6 +1,6 @@
 name: address_guard
 description: Catch address-poisoning look-alikes before a Flutter wallet sends. Flags planted transfers in history, compares a recipient with addresses really paid, checks EIP-55.
-version: 0.2.2
+version: 0.3.0
 homepage: https://globalmpc.tech
 repository: https://github.com/globalmpc/rwa-kit-flutter
 issue_tracker: https://github.com/globalmpc/rwa-kit-flutter/issues
@@ -24,3 +24,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # Only for test/readme_test.dart, which runs the README's web3dart 3 snippet against the real
+  # Transaction. web3dart 3 takes EthereumAddress and EtherAmount from package:wallet.
+  wallet: ^0.0.18
+  web3dart: ^3.0.3

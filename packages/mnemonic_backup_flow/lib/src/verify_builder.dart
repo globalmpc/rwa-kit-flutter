@@ -106,8 +106,10 @@ class MnemonicVerifyBuilder extends StatefulWidget {
   /// How many choices each challenge offers, the right word included, when [challenges] is null.
   final int choiceCount;
 
-  /// The word list decoys are drawn from. Null, the default, uses the phrase's own,
-  /// [MnemonicWordsLanguage.language]; one that differs would give the right word away.
+  /// The word list decoys are drawn from, for a phrase of a class that implements
+  /// [MnemonicWords]; null, the default, uses English. A phrase made by this package carries its
+  /// own list ([MnemonicWordsLanguage.language]), which is used instead: a list that differs from
+  /// the phrase's would leave the right word the only one from that list, and so give it away.
   final Language? language;
 
   /// Receives the 1-based position after each wrong answer.
@@ -121,8 +123,10 @@ class MnemonicVerifyBuilder extends StatefulWidget {
 }
 
 /// The challenges a verify step asks: [given], or [count] generated from [words] with decoys from
-/// [language], or the phrase's own list when that is null. The one place that rule lives, used by
-/// [MnemonicVerifyBuilder] and [MnemonicBackupFlowBuilder]. Not exported.
+/// the phrase's own list, or from [language] (English when null) for a phrase class an app
+/// implements, which has no list of its own. The one place that rule lives, used by
+/// [MnemonicVerifyBuilder], `MnemonicVerifyScreen` through it, and [MnemonicBackupFlowBuilder].
+/// Not exported.
 List<VerificationChallenge> challengesFor(
   MnemonicWords words, {
   List<VerificationChallenge>? given,
@@ -138,7 +142,7 @@ List<VerificationChallenge> challengesFor(
   }
   return generateChallenges(
     words.words,
-    wordList: (language ?? words.language).list,
+    wordList: (ownLanguage(words) ?? language ?? Language.english).list,
     count: count,
     choiceCount: choiceCount,
   );

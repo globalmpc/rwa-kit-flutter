@@ -84,18 +84,31 @@ class MnemonicWords {
 
   /// Validates words the user typed or pasted.
   ///
-  /// Whitespace of any kind separates the words and surrounding whitespace is ignored; the words
-  /// are then validated by [fromList], which lower-cases them. Throws [MnemonicFormatException]
-  /// for a wrong word count, a word that is not in the word list, or a checksum mismatch.
+  /// Whitespace of any kind and commas separate the words, surrounding whitespace is ignored, and
+  /// a period, semicolon or colon at the end of a word is dropped: no BIP-39 word list holds any
+  /// of these characters, and notes apps add them. A phrase written as a numbered list, such as
+  /// `1. abandon 2. ability` or `1) abandon`, is read in the order of its numbers when every word
+  /// has one and they run from 1 to the word count, once each, so a list copied row by row from
+  /// two columns comes back in order. Numbers that do not fit that shape are kept as words, so the
+  /// phrase is refused rather than read in an order nobody wrote: for its word count, or for the
+  /// first number as a word that is not in the list. The words are then validated by [fromList],
+  /// which lower-cases them. Throws [MnemonicFormatException] for a wrong word count, a word that
+  /// is not in the word list, or a checksum mismatch.
   factory MnemonicWords.parse(
     String text, {
     Language language = Language.english,
   }) {
-    final words = text
-        .split(RegExp(r'\s+'))
-        .where((word) => word.isNotEmpty)
-        .toList();
-    return MnemonicWords.fromList(words, language: language);
+    final tokens = [
+      for (final token in text.split(_separators))
+        for (final part in _splitNumber(token))
+          if (part.replaceFirst(_trailingPunctuation, '') case final word
+              when word.isNotEmpty)
+            word,
+    ];
+    return MnemonicWords.fromList(
+      _inNumberedOrder(tokens) ?? tokens,
+      language: language,
+    );
   }
 
   /// Validates a list of words, without splitting.
@@ -167,14 +180,53 @@ extension MnemonicWordsLanguage on MnemonicWords {
   /// decoys from it, so the right word is not the only one from the phrase's own list. English for
   /// a class that implements [MnemonicWords], which has no language of its own: pass `language`
   /// where a step asks for it.
-  Language get language {
+  Language get language => ownLanguage(this) ?? Language.english;
+}
+
+/// The word list a phrase made by this package was made in, or null for a class that implements
+/// [MnemonicWords] and so has no list of its own. Not exported.
+Language? ownLanguage(MnemonicWords words) =>
     // Only this package makes MnemonicWords (its constructor is private), so a runtime type of
     // exactly MnemonicWords is one of ours; anything else implements it and has no _language.
-    final self = this;
-    return self.runtimeType == MnemonicWords
-        ? self._language
-        : Language.english;
+    words.runtimeType == MnemonicWords ? words._language : null;
+
+/// What separates the words of typed or pasted text.
+final RegExp _separators = RegExp(r'[\s,]+');
+
+/// Punctuation a notes app or a person puts after a word or a number.
+final RegExp _trailingPunctuation = RegExp(r'[.;:]+$');
+
+/// A list number as its own token, once trailing punctuation is gone: `1`, or `1)`.
+final RegExp _number = RegExp(r'^(\d{1,2})\)?$');
+
+/// A list number written against its word, as in `1.abandon` or `1)abandon`.
+final RegExp _numberedWord = RegExp(r'^(\d{1,2}[.):])(.+)$');
+
+/// [token] with a number written against its word split off, or [token] alone.
+List<String> _splitNumber(String token) {
+  final match = _numberedWord.firstMatch(token);
+  return match == null ? [token] : [match.group(1)!, match.group(2)!];
+}
+
+/// [tokens] as pairs of a number and a word, put in the order of the numbers, or null unless they
+/// are exactly that: every word preceded by its number, the numbers 1 to the word count, once
+/// each.
+List<String>? _inNumberedOrder(List<String> tokens) {
+  if (tokens.isEmpty || tokens.length.isOdd) return null;
+  final ordered = List<String?>.filled(tokens.length ~/ 2, null);
+  for (var index = 0; index < tokens.length; index += 2) {
+    final number = _number.firstMatch(tokens[index]);
+    final word = tokens[index + 1];
+    if (number == null || _number.hasMatch(word)) return null;
+    final position = int.parse(number.group(1)!);
+    if (position < 1 ||
+        position > ordered.length ||
+        ordered[position - 1] != null) {
+      return null;
+    }
+    ordered[position - 1] = word;
   }
+  return [for (final word in ordered) word!];
 }
 
 /// Whether [a] and [b] are different phrases: other words, or the same words from another list.

@@ -123,7 +123,13 @@ List<PoisoningSuspect> screenHistory(
   final account = normalizeAddress(owner);
   // Read once: `known` may be an iterable that cannot be read twice.
   final knownList = known.toList(growable: false);
-  final knownAddresses = {for (final entry in knownList) entry.address};
+  // Grouped once by their opening characters, so a busy history is not compared with every known
+  // recipient for every counterparty.
+  final knownIndex = LookalikeIndex(
+    knownList.map((entry) => entry.address),
+    prefixLength: prefixLength,
+    suffixLength: suffixLength,
+  );
   final paid = {
     for (final entry in knownList)
       if (entry.provenance == RecipientProvenance.sentByOwner) entry.address,
@@ -144,14 +150,7 @@ List<PoisoningSuspect> screenHistory(
     }
     final imitates = compared.putIfAbsent(
       counterparty,
-      () => List.unmodifiable(
-        findLookalikes(
-          counterparty,
-          knownAddresses,
-          prefixLength: prefixLength,
-          suffixLength: suffixLength,
-        ),
-      ),
+      () => List.unmodifiable(knownIndex.find(counterparty)),
     );
     if (imitates.isEmpty) continue;
     final token = transfer.token;

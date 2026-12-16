@@ -66,8 +66,10 @@ class MnemonicBackupFlowBuilder extends StatefulWidget {
   /// flow starts, before the protection is switched on and the words are shown.
   final int challengeCount;
 
-  /// The word list the verify step draws its decoys from. Null, the default, uses the phrase's
-  /// own, [MnemonicWordsLanguage.language]; one that differs would give the right word away.
+  /// The word list the verify step draws its decoys from, for a phrase of a class that implements
+  /// [MnemonicWords]; null, the default, uses English. A phrase made by this package carries its
+  /// own list ([MnemonicWordsLanguage.language]), which is used instead: a list that differs from
+  /// the phrase's would leave the right word the only one from that list, and so give it away.
   final Language? language;
 
   /// Whether the reveal step offers copying.

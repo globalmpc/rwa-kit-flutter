@@ -34,7 +34,7 @@ Two things make it hard to catch by hand: the look-alike really is in the user's
 - **Flags a look-alike.** A recipient with the same first and last characters as a known recipient (at least three and four), but a different middle, is a `lookalike`: the pattern of the attack, and a reason to stop. So is any address `screenHistory` caught planting a transfer.
 - **Checks the checksum.** A mixed-case address carries an EIP-55 checksum; casing that contradicts it means a character was changed. All lower case or all capitals carries none, and is fine.
 - **Shows the whole address.** `RecipientConfirmCard` prints all 40 characters in groups of four, sets the middle in bold, highlights every character that differs from the imitated address, and will not confirm a look-alike.
-- **Binds the confirmation.** What the user confirmed is one exact address on one exact chain, checked again just before signing.
+- **Binds the confirmation.** What the user confirmed is one exact address on one exact chain, checked again just before signing against the transaction's own `to` and calldata, so an approval or a payment to the token's own contract is stopped there. Which token contract is called stays the app's to check.
 
 ![Animated walkthrough: eight steps showing a look-alike planted in the history, marking the planted entries, who counts as known, the minimum of three and four shared characters, the verdicts in order, the confirm card showing what the shortening hid, binding the confirmation, and what the verdict does not say.](https://raw.githubusercontent.com/globalmpc/rwa-kit-flutter/main/packages/address_guard/doc/how-it-works.gif)
 
@@ -69,13 +69,94 @@ RecipientConfirmCard(
   onCancel: () => Navigator.pop(context),
 );
 
-// 5. Just before signing, make sure the payment still goes where the user confirmed. For a
-//    token payment the recipient is inside the calldata; `to` is the token contract.
-final recipient = isTokenPayment
-    ? decodeErc20Transfer(calldata)?.recipient
-    : transactionTo;
-if (recipient == null || _confirmed?.matches(recipient, chainId) != true) {
-  // The recipient or the chain changed after the user looked: ask again.
+// 5. Just before signing, check the transaction itself: its `to`, native `value`, calldata as
+//    `0x`-prefixed hex (`'0x'` when there is none), and chain. It must pay the confirmed address
+//    on the confirmed chain.
+final confirmed = _confirmed;
+final mismatch = confirmed?.checkTransaction(
+  to: tx.to,
+  value: tx.value,
+  input: tx.data,
+  onChainId: chainId,
+);
+if (confirmed == null || mismatch != null) {
+  // Do not sign. See "Before signing" for what each mismatch means.
+}
+```
+
+## Before signing
+
+`checkTransaction` returns null when the transaction pays exactly the confirmed recipient: a native send to it, or a `transfer(address,uint256)` naming it, called on the token contract. Otherwise it says why not:
+
+| `PaymentMismatch` | What it means |
+|---|---|
+| `otherChain` | The transaction is for another chain than the one the user confirmed. |
+| `noRecipient` | `to` is missing, as for a contract creation, or is not `0x` followed by 40 hex characters. |
+| `notAPayment` | Calldata other than a plain `transfer`: an `approve`, `setApprovalForAll`, `transferFrom` or any other call. A drainer shows a send screen and asks for an approval; this is where it stops. An off-chain signature, such as a Permit2 request, is not a transaction and never reaches this check. |
+| `nativeValueWithTokenTransfer` | A token transfer that also sends native coin to the token contract. |
+| `paysTokenContract` | Tokens sent to the token's own contract, where they are lost. It happens when the token's address is pasted as the recipient, or a payment link is read wrongly. |
+| `otherRecipient` | The transaction pays someone else: the field was edited or the clipboard replaced after the user looked. |
+
+Only `to`, `value`, the calldata and the chain are read. Which token contract is called and the amount are not checked, so a zero amount passes, and neither is anything else the transaction carries, such as an EIP-7702 authorization list. Show the asset and the amount on the signing screen, and do not sign a payment that carries more than these fields.
+
+The fields come from whatever the wallet signs with. With web3dart 3, whose `Transaction` holds typed values:
+
+```dart
+final mismatch = confirmed?.checkTransaction(
+  to: tx.to?.with0x, // not tx.to.toString(), which leaves out the 0x
+  value: tx.value?.getInWei ?? BigInt.zero,
+  input: tx.data == null ? '0x' : bytesToHex(tx.data!, include0x: true),
+  onChainId: chainId,
+);
+```
+
+With an `eth_sendTransaction` request, as WalletConnect delivers it, the fields are hex strings and the chain is named like `eip155:56`. Two helpers read them. Each throws a `FormatException` for anything it cannot read, rather than read it as zero or as a plain send; reject the request when one does:
+
+```dart
+// A JSON-RPC quantity is a 0x hex string. Refuse anything else rather than read it as zero.
+BigInt quantity(Object? value) => switch (value) {
+  null || '0x' => BigInt.zero,
+  String hex when hex.startsWith('0x') => BigInt.parse(hex.substring(2), radix: 16),
+  _ => throw FormatException('not a JSON-RPC quantity', value),
+};
+
+// The calldata, sent as data or under its other name, input. Refuse anything but one string, so
+// the check reads the calldata the wallet signs and not something else.
+String calldata(Map<String, Object?> params) => switch ((params['data'], params['input'])) {
+  (null, null) => '0x',
+  (String data, null) || (null, String data) => data,
+  (String data, String input) when data.toLowerCase() == input.toLowerCase() => data,
+  _ => throw FormatException('data and input are not one calldata string', params),
+};
+```
+
+Then check the request:
+
+```dart
+final to = params['to'];
+final mismatch = confirmed?.checkTransaction(
+  to: to is String ? to : null, // anything else is refused as noRecipient
+  value: quantity(params['value']),
+  input: calldata(params),
+  onChainId: int.parse(chain.split(':').last),
+);
+```
+
+A payment that a dApp asks the wallet to sign has no confirm step of the wallet's own. Read the recipient from the request the same way the trust rule does, with `calldata` from above, judge it and show the card, then run `checkTransaction` on that same request with what the user confirmed, which also stops tokens sent to the token's own contract and native coin sent along with a transfer:
+
+```dart
+final to = params['to'];
+final data = calldata(params); // throws unless the request carries one calldata string
+final recipient = data == '' || data == '0x'
+    ? (to is String ? to : null) // a native send
+    : decodeErc20Transfer(data)?.recipient; // null for anything but a plain transfer
+if (recipient == null) {
+  // Not a payment: an approve, a setApprovalForAll or any other contract call. This package
+  // does not judge those, so never present the request as a payment to a checked recipient.
+} else {
+  final check = assessRecipient(recipient, known: known, suspects: suspects);
+  // Show the card for check. Its onConfirm hands over a ConfirmedRecipient: sign only if
+  // confirmed.checkTransaction on this request, as above, returns null.
 }
 ```
 
@@ -95,6 +176,8 @@ Getting this right is the whole point, because an attacker's goal is to become o
 | The transaction succeeded | A reverted transaction moved nothing. |
 | The owner's signed data names the recipient | Either a native send (empty calldata, `to` is the recipient) or a direct `transfer(address,uint256)` call on the token, decoded strictly. |
 | A non-zero amount, at least `minNativeValue` or `minTokenAmount` when given | A zero transfer is not a payment, whatever the minimum is set to. |
+
+Leave the minimums unset unless you have a reason to set them. A recipient paid less than the minimum is not known, so the look-alikes of that address are not flagged either, and a small test transfer is often the only earlier payment to it. In December 2025 a trader sent [50 USDT as a test, then 49,999,950 USDT 26 minutes later](https://www.theblock.co/post/383423) to a look-alike that shared the first five and last four characters. `minTokenAmount` is in base units and applies to every token, so it means different amounts for tokens with different decimals: USDT has 6 on Ethereum and 18 on BNB Smart Chain.
 
 What is left out on purpose:
 
@@ -136,11 +219,11 @@ for (final suspect in suspects) {
 
 A look-alike is a suspect on its own; the signs explain it. `AddressGuardStrings.historyWarning` and `strings.sign(sign)` give the text for the entry.
 
-This is the data the trust rule refuses: token logs and incoming transfers that anyone can forge. It is safe here because it can only raise an alarm. Nothing `screenHistory` reads makes an address known, and an entry whose counterparty the owner has really paid is never flagged. A counterparty that is only in the address book is still flagged, because copying the look-alike from the history into the address book is how the attack succeeds. Two saved addresses that resemble each other therefore flag each other: nothing says which one is real, and a false alarm is the safe mistake. Pass the transfers and the known recipients of one account on one chain. Pass the result to `assessRecipient` as `suspects`, and an address copied from such an entry is a `lookalike` with the reason `plantedInHistory`, shown on the card next to the address it imitates. That holds even if it was saved since, and even if the user's known recipients have changed since the history was screened.
+This is the data the trust rule refuses: token logs and incoming transfers that anyone can forge. It is safe here because it can only raise an alarm. Nothing `screenHistory` reads makes an address known, and an entry whose counterparty the owner has really paid is never flagged. A counterparty that is only in the address book is still flagged, because copying the look-alike from the history into the address book is how the attack succeeds. Two saved addresses that resemble each other therefore flag each other: nothing says which one is real, and a false alarm is the safe mistake. Pass the transfers and the known recipients of one account on one chain. Pass the result to `assessRecipient` as `suspects`, and an address copied from such an entry is a `lookalike` with the reason `plantedInHistory`, shown on the card next to the address it imitates. That holds even if it was saved since, and even if the user's known recipients have changed since the history was screened. Once the planted entry is older than the rows the app screens, `assessRecipient` still stops the saved copy: an address that is only saved and imitates another known recipient is a `lookalike` too.
 
 ## Read an explorer API
 
-Most wallets already fetch an account's history from an Etherscan-compatible API: Etherscan API V2 for every chain it covers (`chainid=56` for BNB Smart Chain), or a Blockscout explorer's `/api`. Two functions turn its rows into the records above, so the trust rule holds without mapping fields by hand:
+Most wallets already fetch an account's history from an Etherscan-compatible API: Etherscan API V2 (BNB Smart Chain, `chainid=56`, is on its [paid plans only](https://docs.etherscan.io/supported-chains)), or a Blockscout explorer's `/api`. Two functions turn its rows into the records above, so the trust rule holds without mapping fields by hand:
 
 ```dart
 // The rows of a response. An error (a bad key, a rate limit) comes back with a message in
@@ -188,7 +271,7 @@ final suspects = screenHistory(
 - `historyTransferFromExplorer` reads every `txlist` row as a native-coin transfer of its `value`, calldata or not, so a look-alike that sends the account a transaction is screened; a failed one moved nothing, so its amount is zero. The account's own contract calls cannot raise an alarm, because `screenHistory` never flags a native send from the account. Every `tokentx` row is a transfer of the token at its `contractAddress`, zero-value and counterfeit ones included, which are what `screenHistory` looks for; NFT rows are kept too, so their senders are screened, with the `tokenValue` count (or one) as the amount. A row read as the wrong list throws `ArgumentError` rather than being misread: a `txlist` row is one with `isError`, which no token row has, and no `errCode` or `traceId`, which internal-transaction rows (`txlistinternal`) have; this package does not read those.
 - A `txlist` row with a missing or malformed field (a sender that is not an address, no `nonce`, an unreadable status) returns null from `sentTransactionFromExplorer`, so one bad row never hides the rest; only a row from another list throws. History rows are read for alarms only, so they are dropped only without a readable sender, recipient or amount. `PoisoningSuspect.index` is a position in the list given to `screenHistory`, so keep each transfer next to its row, as above, and find the entry to hide or mark in the wallet's own activity view by the row's `hash`. The list screened is not a list to show: the account's own token payments are in it twice, as the call to the token contract and as the transfer.
 
-The package still makes no network call: the app fetches the rows, and these functions only read them. History APIs with other shapes, such as NodeReal's `nr_getAssetTransfers`, are not read yet; map them to `HistoryTransfer` by hand, and build `SentTransaction` only from the transactions themselves.
+The package still makes no network call: the app fetches the rows, and these functions only read them. History APIs with other shapes, such as NodeReal's `nr_getAssetTransfers`, are not read yet; map them to `HistoryTransfer` by hand, keeping the zero-value transfers (an option that leaves them out hides most planted entries), and build `SentTransaction` only from the transactions themselves.
 
 ## The verdicts
 
@@ -196,13 +279,13 @@ The package still makes no network call: the app fetches the rows, and these fun
 
 | Verdict | When | Card |
 |---|---|---|
-| `invalid` | Not `0x` followed by 40 hex characters. Surrounding whitespace counts as invalid: trim first, so nothing the user cannot see is accepted. | Shown as typed, no confirm button |
-| `known` | An exact known recipient, in any valid casing. Titled "paid before" for a recipient from the user's own sends, "in your address book" for one only saved. A saved address that `screenHistory` flagged is a `lookalike` instead. | Confirm at once |
+| `invalid` | Not `0x` followed by 40 hex characters. Surrounding whitespace counts as invalid: trim first, so nothing the user cannot see is accepted. A scanner that upper-cases the prefix to `0X` must turn it back to `0x` first. | Shown as typed, no confirm button |
+| `known` | An exact known recipient, in any valid casing. Titled "paid before" for a recipient from the user's own sends, "in your address book" for one only saved. A saved address that `screenHistory` flagged, or that imitates another known recipient, is a `lookalike` instead. | Confirm at once |
 | `lookalike` | At least three first and four last characters in common with a known recipient (or another entry of the batch), different middle; or flagged in `suspects` | Not confirmable; the imitated addresses are shown with the differences highlighted |
 | `badChecksum` | Mixed case that contradicts the EIP-55 checksum, including a known address whose casing was edited. All lower case and all capitals carry no checksum: they get a "no checksum to verify" note, never this verdict. | Not confirmable |
 | `firstTime` | Anything else | Confirm after the user ticks that they checked the full address |
 
-Two orderings are deliberate. An exact known match outranks resemblance, because flagging a recipient the user really pays teaches people to ignore the warning. A look-alike outranks a checksum complaint, because both mean "do not send" and the casing would hide the dangerous half. A known address whose casing was altered is reported as `badChecksum`, not `known`: correct bytes in a spelling no tool produces still mean someone edited it.
+Two orderings are deliberate. An exact match with a recipient the user has paid outranks resemblance, because flagging a recipient the user really pays teaches people to ignore the warning. An address that is only saved does not get this: copying a look-alike from the history into the address book is how the attack succeeds, so a saved address that imitates another known recipient is a `lookalike`, and two saved addresses that resemble each other stop each other until the user removes the wrong one. A look-alike outranks a checksum complaint, because both mean "do not send" and the casing would hide the dangerous half. A known address whose casing was altered is reported as `badChecksum`, not `known`: correct bytes in a spelling no tool produces still mean someone edited it.
 
 An address that is both paid and in the address book is reported with the address-book entry, so its label shows on the card, also when its casing was edited. There is no `safe` verdict. `check.reasons` lists every finding in order, as `RecipientReason` values with English sentences in `AddressGuardStrings`, and `check.lookalikes` names each imitated address with the shared and differing parts.
 
@@ -257,7 +340,7 @@ RecipientConfirmBuilder(
 
 To test your sheet on its own, build a `RecipientConfirmState` directly; in the app, take the one the builder hands over. Take the callbacks from the latest state. One kept from before the check, the chain or `allowOverride` changed does nothing, so a sheet left open on an earlier recipient can never confirm the current one.
 
-Each `AddressCharacter` says whether it is in the middle (set it in bold) and whether it differs from the address it is compared with (highlight it). `addressCharacters(address, compareWith:)` marks any address the same way. Show the characters in groups of four, and give screen readers `strings.addressSemantics(groups)`.
+Each `AddressCharacter` says whether it is in the middle (set it in bold) and whether it differs from the address it is compared with (highlight it). `addressCharacters(address, compareWith:)` marks any address the same way. Show the characters in groups of four, left to right also in a right-to-left app (wrap them in `Directionality(textDirection: TextDirection.ltr)`, as `AddressText` does), and give screen readers `strings.addressSemantics(groups)`.
 
 ## Payout lists
 
@@ -303,7 +386,8 @@ final strings = AddressGuardStrings(
 | `assessRecipient(candidate, known:, batch?, suspects?, prefixLength?, suffixLength?)` | The verdict, reasons and look-alike evidence for one address. Returns `RecipientCheck`. |
 | `RecipientConfirmCard` | The confirm card. Returns a `ConfirmedRecipient` through `onConfirm`. |
 | `RecipientConfirmBuilder`, `RecipientConfirmState`, `RecipientAcknowledgement` | The card's rules without its look, for your own design system. |
-| `ConfirmedRecipient.matches(address, chainId)` | Whether a transaction is the one the user confirmed. |
+| `ConfirmedRecipient.checkTransaction(to:, value:, input:, onChainId:)`, `PaymentMismatch` | Whether the transaction about to be signed pays the confirmed recipient on the confirmed chain: null when it does, otherwise why not. |
+| `ConfirmedRecipient.matches(address, chainId)` | The same comparison for a recipient the app extracted itself. |
 | `AddressText` | The full address in groups, with optional difference highlighting. |
 | `addressCharacters(address, prefixLength?, suffixLength?, compareWith?)`, `AddressCharacter` | An address's 40 characters, marked the way the card shows them. |
 | `findLookalikes(candidate, others, prefixLength?, suffixLength?, source?)` | The look-alike matcher on its own, closest copy first. |
@@ -314,9 +398,9 @@ final strings = AddressGuardStrings(
 ## What it does not do
 
 - **Prove an address is safe.** A known recipient is one the user chose before, not a guarantee about who controls it now. A first-time recipient is not suspicious, only unverified.
-- **Catch every substitution.** It catches an address that copies the ends of one the user has paid, and one caught planting a transfer. An attacker who replaces the whole address, for example clipboard malware, produces a first-time recipient: the card then asks the user to check the full address, but it cannot know it is wrong.
+- **Catch every substitution.** It catches an address that copies the ends of one the user has paid, and one caught planting a transfer. An attacker who replaces the whole address, for example clipboard malware, produces a first-time recipient: the card then asks the user to check the full address, but it cannot know it is wrong. Malware that picks the closest-looking address instead of copying the ends, as the [compromised npm packages of September 2025](https://blog.checkpoint.com/crypto/the-great-npm-heist-september-2025/) did, is caught only if it swaps the address after the user confirmed it: `checkTransaction` then reports `otherRecipient`.
 - **Read the chain, or know token prices.** It judges the records the app supplies. Whether a token is real (`listedTokens`) and what amount is dust (`isDust`) are the app's to say. A wallet that keeps no history of its own sends can still use the address book and the checksum check.
-- **Undo a past mistake.** Once the user has really paid a look-alike, it is a known recipient like any other, and its history entries are no longer flagged. The other known recipient it copies still shows `othersShareEnds` when it is checked.
+- **Undo a past mistake.** Once the user has really paid a look-alike, it is a known recipient like any other, and its history entries are no longer flagged. The address it copies shows `othersShareEnds` when it is checked if the user has paid that one too, and is stopped as a look-alike of it if it is only saved. An app that learns of the mistake should leave the look-alike out of `known`.
 - **Stop a determined user.** With `allowOverride`, the user can confirm after an explicit tick; without it, the app decides what happens next.
 - **Store anything, call the network, or hold keys.**
 

@@ -30,7 +30,8 @@ enum MnemonicBackupResult {
 /// once: switched on before the first step renders and off after the route is gone, so the two
 /// steps never hold the plugin twice and it is never off between them. [protectionTimeout] is
 /// how long that route waits for the protection; null waits without limit. [language] is the
-/// word list the verify step draws its decoys from; null, the default, uses the phrase's own.
+/// word list the verify step draws its decoys from for a phrase class the app implements; a
+/// phrase made by this package always uses its own.
 /// Throws [ArgumentError] for a [challengeCount] outside 1 to the number of words, before
 /// [authenticate] is called.
 ///

@@ -40,7 +40,9 @@ class AddressCharacter {
 /// before the last [suffixLength]. With [compareWith], a character is [AddressCharacter.differs]
 /// when it differs from the character in the same position there, ignoring case. Show them in
 /// groups of four, as [AddressText] does; [AddressGuardStrings.addressSemantics] reads those
-/// groups to a screen reader.
+/// groups to a screen reader. Lay the groups out left to right whatever the app's text direction,
+/// for example inside `Directionality(textDirection: TextDirection.ltr)`: a `Row` or `Wrap` in a
+/// right-to-left app would reverse their order.
 ///
 /// Any lengths are accepted, as [AddressText] always has: below 0 counts as 0 and above 40 as 40,
 /// and ends that meet or overlap leave no middle, so nothing is set in bold. Throws

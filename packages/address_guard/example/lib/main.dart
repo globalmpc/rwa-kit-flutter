@@ -17,10 +17,7 @@ final _history = [
     from: _owner,
     to: _token,
     value: BigInt.zero,
-    input:
-        '0xa9059cbb'
-        '${'0' * 24}${_supplier.substring(2)}'
-        '${BigInt.from(250000000).toRadixString(16).padLeft(64, '0')}',
+    input: _transferCall(_supplier, BigInt.from(250000000)),
     succeeded: true,
   ),
   SentTransaction(
@@ -59,6 +56,12 @@ final _activity = [
     token: _fakeToken,
   ),
 ];
+
+/// Calldata for `transfer(recipient, amount)` on the token, as the wallet would sign it.
+String _transferCall(String recipient, BigInt amount) =>
+    '0xa9059cbb'
+    '${'0' * 24}${recipient.substring(2).toLowerCase()}'
+    '${amount.toRadixString(16).padLeft(64, '0')}';
 
 void main() => runApp(const AddressGuardExample());
 
@@ -115,6 +118,19 @@ class _SendScreenState extends State<SendScreen> {
     _confirmedInput = null;
     _pick++;
   });
+
+  /// The transaction the wallet would sign now, a token transfer to what the field holds, checked
+  /// against what the user confirmed. A real wallet runs this on the transaction it is about to
+  /// sign, just before signing.
+  PaymentMismatch? _checkBeforeSigning(
+    ConfirmedRecipient confirmed,
+    String input,
+  ) => confirmed.checkTransaction(
+    to: _token,
+    value: BigInt.zero,
+    input: isEvmAddress(input) ? _transferCall(input, BigInt.from(1000)) : '0x',
+    onChainId: _chainId,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -183,12 +199,21 @@ class _SendScreenState extends State<SendScreen> {
             if (confirmed != null)
               Padding(
                 padding: const EdgeInsets.only(top: 16),
-                child: Text(
-                  // A real wallet checks this again just before signing.
-                  confirmed.matches(_controller.text.trim(), _chainId)
-                      ? 'Ready to sign: ${confirmed.address}'
-                      : 'The recipient changed after confirming. Confirm again.',
-                ),
+                child: Text(switch (_checkBeforeSigning(confirmed, input)) {
+                  null => 'Ready to sign: ${confirmed.address}',
+                  PaymentMismatch.otherRecipient =>
+                    'Not signed: the transaction pays another address than '
+                        'the one you confirmed.',
+                  PaymentMismatch.paysTokenContract =>
+                    'Not signed: that is the token contract, and tokens sent '
+                        'to it are lost.',
+                  PaymentMismatch.otherChain ||
+                  PaymentMismatch.noRecipient ||
+                  PaymentMismatch.notAPayment ||
+                  PaymentMismatch.nativeValueWithTokenTransfer =>
+                    'Not signed: the transaction is not the payment you '
+                        'confirmed.',
+                }),
               ),
             const SizedBox(height: 24),
             Text('Activity', style: Theme.of(context).textTheme.titleSmall),

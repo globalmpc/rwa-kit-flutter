@@ -29,7 +29,11 @@ class _HomePageState extends State<HomePage> {
 
   // A real app wraps the screenshot plugin it already uses, for example:
   //   ScreenProtection.callbacks(
-  //     protect: () => NoScreenshot.instance.screenshotOff(),
+  //     protect: () async {
+  //       if (!await NoScreenshot.instance.screenshotOff()) {
+  //         throw StateError('screenshot protection did not switch on');
+  //       }
+  //     },
   //     release: () => NoScreenshot.instance.screenshotOn(),
   //   )
   // ScreenProtection.none() leaves the phrase visible to screenshots and belongs in a demo only.

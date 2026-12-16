@@ -6,6 +6,56 @@ All notable changes to `mnemonic_backup_flow` are recorded here. The format foll
 
 ## Unreleased
 
+## 0.3.3 - 2026-12-12
+
+Fixes found by using the package as an app would. Apps that show the screens need no code change.
+A `MnemonicImportBuilder` page gets the new clipboard rules once it wires them, as the README
+describes.
+
+### Added
+
+- `MnemonicImportState.onPasteAtCursor`: a paste that goes in at the cursor, over any selected
+  text, and empties the clipboard, for the field's own menu and paste shortcut in a
+  `MnemonicImportBuilder` page. `onPaste` is unchanged.
+
+### Changed
+
+- `MnemonicWords.parse` accepts a phrase as notes apps write it: commas between words, a period,
+  semicolon or colon after a word, and numbered lists (`1. abandon`, `1) abandon`, `1.abandon`). A
+  numbered list is read in the order of its numbers when they run from 1 to the word count once
+  each, so two columns copied row by row come back in order; otherwise the numbers stay and the
+  phrase is refused. No BIP-39 word list holds a digit or any of these characters.
+- README: the `screen_protector` sample used `protectDataLeakageOn`, which does nothing on iOS, and
+  now uses `preventScreenshotOn`. The `no_screenshot` sample now throws when `screenshotOff()`
+  reports that it did not take effect. The translated-strings sample compiles (`final`, not
+  `const`), the import screen's clipboard and keyboard handling is described as it is, and a
+  Japanese phrase goes to `bip39_mnemonic` through `Mnemonic.fromWords`, as its
+  `Mnemonic.fromSentence` splits on the ideographic space only.
+
+### Fixed
+
+- `MnemonicVerifyScreen` drew its decoys from English whenever `language` was left out, so for a
+  Spanish, Japanese or any other non-English phrase the right word was the only one from the
+  phrase's list. It now uses the phrase's own list (`words.language`) for a phrase made by this
+  package; `language` applies only to a phrase class the app implements. The builders and the
+  flow take the same rule: there, an explicit `language` that differed from the phrase's own
+  still won.
+- `MnemonicImportScreen`: Paste in the field's own menu and a paste shortcut left the phrase on the
+  clipboard; only the Paste button emptied it. They now go through the import step, which empties
+  the clipboard, and with `allowPaste: false` they do not paste. The Paste button still fills the
+  field; a paste from the field's menu or a shortcut still goes in at the cursor. The field's menu
+  no longer offers Cut, Copy, Share, Look Up or Search Web, offers Paste only while the clipboard
+  holds text, a copy or cut shortcut does nothing, and the keyboard is asked not to learn from the
+  field (`enableIMEPersonalizedLearning: false`, Android's incognito mode). This covers the menu
+  and the shortcuts Flutter handles. The paths the platform handles itself still pass it by, as
+  before: on the web, the browser's own menu and shortcuts; on Android, the cut, copy and paste
+  keys of a keyboard's editing panel; on iOS, the three-finger copy and paste gestures, and on
+  iPad the keyboard's shortcut bar. On iOS the field's menu is now
+  drawn by Flutter rather than the system, so its Paste asks the user to allow the paste, as the
+  Paste button already did.
+- The Material screens scroll when they do not fit. The verify screen overflowed on a phone in
+  landscape at the default text size, and the reveal and import screens at large text sizes.
+
 ## 0.3.2 - 2026-12-01
 
 ### Changed

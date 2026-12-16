@@ -6,6 +6,51 @@ All notable changes to `address_guard` are recorded here. The format follows
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-12
+
+The check before signing reads the transaction itself. A look-alike saved in the address book is
+stopped even after the planted transfer it was copied from has left the screened history.
+
+### Changed
+
+- `assessRecipient`: an address that is only saved (`RecipientProvenance.confirmedByUser`) and
+  imitates another known recipient is a `lookalike`, no longer `known`, also when no suspect from
+  `screenHistory` names it. Copying a look-alike from the history into the address book is how the
+  attack succeeds, and the planted transfer that showed it may be older than the rows the app
+  screens, which until now let the saved copy through with one tap. A recipient the user has paid
+  still outranks resemblance and still reports `othersShareEnds`. Two saved addresses that share
+  their ends stop each other until the user removes the wrong one. The same input can get a
+  stricter verdict than in 0.2, hence the minor version.
+- README: step 5 of "Check a recipient" uses `checkTransaction`, and a "Before signing" section
+  explains each mismatch and maps the fields of a web3dart 3 `Transaction` and of an
+  `eth_sendTransaction` request, and shows how to judge a payment a dApp asks the wallet to sign.
+  It now says that Etherscan serves BNB Smart Chain on paid plans only, why the minimums are best
+  left unset (a recipient paid below them gets no look-alike alarm either), that a scanned `0X`
+  prefix must be turned back to `0x`, and that addresses drawn with `addressCharacters` must run
+  left to right.
+- Example: the "Ready to sign" line checks the transaction with `checkTransaction`.
+
+### Added
+
+- `ConfirmedRecipient.checkTransaction` and `PaymentMismatch`: whether the transaction about to be
+  signed pays the confirmed recipient on the confirmed chain, read from its `to`, native value and
+  calldata instead of a recipient the app extracted by hand. Returns null when it does. Otherwise
+  it names the first mismatch: another chain, no recipient, a call that is not a payment (an
+  `approve` or any calldata other than an exact `transfer(address,uint256)`), native
+  value sent with a token transfer, tokens sent to the token's own contract, or another recipient.
+  A native send carrying calldata counts as not a payment. The token contract and the amount are
+  not checked. `matches` is unchanged.
+
+### Fixed
+
+- `screenHistory` compares each counterparty only with the known recipients that share its
+  opening characters, instead of with every one of them. With 2,000 known recipients and 10,000
+  history rows from different senders it took about 22 seconds in the test VM, long enough to
+  freeze the app on the accounts attackers target most; it now takes about 60 milliseconds. The
+  results are the same.
+- `AddressText`, and so the confirm card, lays the address out left to right in a right-to-left
+  app. Before, `0x` stood on the right and the groups of four ran in reverse order.
+
 ## 0.2.2 - 2026-12-01
 
 ### Changed

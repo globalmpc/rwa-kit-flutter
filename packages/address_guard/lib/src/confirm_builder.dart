@@ -107,7 +107,7 @@ class RecipientConfirmState {
 /// swapped while the step is open is never confirmed by an earlier tick, nor by a callback kept
 /// from an earlier state. A parent that rebuilds the same check keeps the tick. To ask again for
 /// the same address, give the builder a new [Key]. Check the confirmation against the transaction
-/// with [ConfirmedRecipient.matches] just before signing.
+/// with [ConfirmedRecipient.checkTransaction] just before signing.
 ///
 /// It draws nothing itself and needs no Material ancestor or theme, so it fits any design system.
 class RecipientConfirmBuilder extends StatefulWidget {
@@ -128,7 +128,7 @@ class RecipientConfirmBuilder extends StatefulWidget {
 
   /// Called with the address and chain the user confirmed, at most once until the check, the
   /// chain or [allowOverride] changes. Check it against the transaction with
-  /// [ConfirmedRecipient.matches] just before signing.
+  /// [ConfirmedRecipient.checkTransaction] just before signing.
   final ValueChanged<ConfirmedRecipient> onConfirm;
 
   /// Draws the step from its current state.

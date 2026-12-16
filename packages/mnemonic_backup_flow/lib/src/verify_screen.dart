@@ -51,7 +51,10 @@ class MnemonicVerifyScreen extends StatefulWidget {
   /// How many choices each challenge offers, the right word included, when [challenges] is null.
   final int choiceCount;
 
-  /// The word list decoys are drawn from. Must match the language the phrase was generated in.
+  /// The word list decoys are drawn from, for a phrase of a class that implements
+  /// [MnemonicWords]. A phrase made by this package carries its own list
+  /// ([MnemonicWordsLanguage.language]), which is used instead: a list that differs from the
+  /// phrase's would leave the right word the only one from that list, and so give it away.
   final Language language;
 
   /// Receives the 1-based position after each wrong answer.
@@ -99,7 +102,8 @@ Widget materialVerifyView(
   return Scaffold(
     appBar: AppBar(title: Text(strings.verifyTitle)),
     body: SafeArea(
-      child: Padding(
+      // Scrolls when the page does not fit: a phone in landscape, large text, an open keyboard.
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

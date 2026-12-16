@@ -22,6 +22,7 @@ class MnemonicImportState {
     required this.pasting,
     required this.onSubmit,
     required this.onPaste,
+    this.onPasteAtCursor,
   });
 
   /// Whether the phrase may be on screen at all, and if not, why. Show
@@ -30,8 +31,16 @@ class MnemonicImportState {
   final MnemonicSecretPhase phase;
 
   /// The text of the input. Null unless the phase is [MnemonicSecretPhase.visible]: draw the field
-  /// only with it. Turn autocorrect and suggestions off on the field, as a phrase must not reach a
-  /// keyboard's dictionary. The text is kept while the field is hidden.
+  /// only with it. Turn autocorrect, suggestions and `enableIMEPersonalizedLearning` off on the
+  /// field, as a phrase must not reach a keyboard's dictionary. Send the field's own pastes through
+  /// [onPasteAtCursor], from its `contextMenuBuilder` and from `Actions` that map
+  /// `PasteTextIntent`; map `CopySelectionTextIntent` to an action that does nothing, so a copy or
+  /// cut shortcut does not put the phrase on the clipboard; and leave Cut, Copy, Share, Look Up
+  /// and Search Web out of its menu, as `MnemonicImportScreen` does. That covers the menu and the
+  /// shortcuts Flutter handles, not the paths the platform handles itself: on the web, the
+  /// browser's own menu and shortcuts; on Android, the cut, copy and paste keys of a keyboard's
+  /// editing panel; on iOS, the three-finger copy and paste gestures, and on iPad the keyboard's
+  /// shortcut bar. The text is kept while the field is hidden.
   final TextEditingController? controller;
 
   /// Why the last [onSubmit] refused the text, or null. Cleared when the text changes. Show it
@@ -52,11 +61,18 @@ class MnemonicImportState {
   /// onImported should leave once.
   final VoidCallback? onSubmit;
 
-  /// Reads the clipboard into the input and then empties the clipboard, so the phrase does not
-  /// stay there. Non-null with [allowPaste], once the protection is active and while no paste is
-  /// under way. Completes with false only when the clipboard could not be read (show
-  /// `strings.pasteFailed`).
+  /// Reads the clipboard into the input, in place of what is there, and then empties the
+  /// clipboard, so the phrase does not stay there. For a Paste button. Non-null with [allowPaste],
+  /// once the protection is active and while no paste is under way. Completes with false only
+  /// when the clipboard could not be read (show `strings.pasteFailed`).
   final Future<bool> Function()? onPaste;
+
+  /// Like [onPaste], but the text goes in at the cursor, over any selected text, as a paste from
+  /// the field's own menu or a keyboard shortcut does; with no cursor in the field, in place of
+  /// what is there. Non-null when [onPaste] is, in a state made by [MnemonicImportBuilder].
+  ///
+  /// Added in 0.3.3.
+  final Future<bool> Function()? onPasteAtCursor;
 }
 
 /// The import step of [MnemonicImportScreen] without its look: the same rules, drawn by
@@ -153,13 +169,13 @@ class _MnemonicImportBuilderState extends State<MnemonicImportBuilder>
     }
   }
 
-  Future<bool> _paste() async {
+  Future<bool> _paste({required bool atCursor}) async {
     if (!mounted || !widget.allowPaste || !protectionActive || _pasting) {
       return true;
     }
     setState(() => _pasting = true);
     try {
-      return await _pasteOnce();
+      return await _pasteOnce(atCursor: atCursor);
     } finally {
       if (mounted) {
         setState(() => _pasting = false);
@@ -167,7 +183,7 @@ class _MnemonicImportBuilderState extends State<MnemonicImportBuilder>
     }
   }
 
-  Future<bool> _pasteOnce() async {
+  Future<bool> _pasteOnce({required bool atCursor}) async {
     final String? text;
     try {
       text = await readClipboardText();
@@ -183,7 +199,19 @@ class _MnemonicImportBuilderState extends State<MnemonicImportBuilder>
       return true;
     }
     if (mounted) {
-      _controller.text = text;
+      // Read after the clipboard, so the text goes where the cursor is now.
+      final value = _controller.value;
+      final selection = value.selection;
+      if (atCursor && selection.isValid && selection.end <= value.text.length) {
+        _controller.value = TextEditingValue(
+          text: value.text.replaceRange(selection.start, selection.end, text),
+          selection: TextSelection.collapsed(
+            offset: selection.start + text.length,
+          ),
+        );
+      } else {
+        _controller.text = text;
+      }
       // A paste clears the error even when it brings back the same text.
       if (_error != null) setState(() => _error = null);
     }
@@ -217,6 +245,7 @@ class _MnemonicImportBuilderState extends State<MnemonicImportBuilder>
   @override
   Widget build(BuildContext context) {
     final active = protectionActive;
+    final canPaste = widget.allowPaste && active && !_pasting;
     final self = _self;
     return widget.builder(
       context,
@@ -227,8 +256,11 @@ class _MnemonicImportBuilderState extends State<MnemonicImportBuilder>
         allowPaste: widget.allowPaste,
         pasting: _pasting,
         onSubmit: active ? () => self.target?._submit() : null,
-        onPaste: widget.allowPaste && active && !_pasting
-            ? () async => await self.target?._paste() ?? true
+        onPaste: canPaste
+            ? () async => await self.target?._paste(atCursor: false) ?? true
+            : null,
+        onPasteAtCursor: canPaste
+            ? () async => await self.target?._paste(atCursor: true) ?? true
             : null,
       ),
     );

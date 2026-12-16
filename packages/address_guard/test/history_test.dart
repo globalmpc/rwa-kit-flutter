@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:address_guard/address_guard.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -267,6 +269,71 @@ void main() {
       RecipientReason.imitatesKnownRecipient,
       RecipientReason.plantedInHistory,
     ]);
+  });
+
+  test('finds what findLookalikes finds, for every counterparty', () {
+    // Seeded, so a failure can be replayed. Many known recipients share opening characters, and a
+    // third of the counterparties copy one of them at a varying length.
+    final random = Random(7);
+    String hex(int length) => [
+      for (var i = 0; i < length; i++) random.nextInt(16).toRadixString(16),
+    ].join();
+    final recipients = [
+      for (var i = 0; i < 300; i++)
+        KnownRecipient(
+          '0x${['a1b', 'a1c', '000'][i % 3]}${hex(37)}',
+          i.isEven
+              ? RecipientProvenance.sentByOwner
+              : RecipientProvenance.confirmedByUser,
+        ),
+    ];
+    // The same address twice must still be compared once.
+    final known = [...recipients, recipients.first];
+    final activity = [
+      for (var i = 0; i < 600; i++)
+        if (i % 3 == 0)
+          transfer(owner, '0x${hex(40)}')
+        else
+          transfer(owner, () {
+            final copied = recipients[random.nextInt(300)].address;
+            final ends = 3 + random.nextInt(4);
+            return '${copied.substring(0, 2 + ends)}${hex(40 - 2 * ends)}'
+                '${copied.substring(42 - ends)}';
+          }()),
+    ];
+    for (final (prefix, suffix) in [(3, 4), (5, 5)]) {
+      final suspects = screenHistory(
+        owner,
+        activity,
+        known: known,
+        prefixLength: prefix,
+        suffixLength: suffix,
+      );
+      final byIndex = {for (final suspect in suspects) suspect.index: suspect};
+      final paid = {
+        for (final entry in recipients)
+          if (entry.provenance == RecipientProvenance.sentByOwner)
+            entry.address,
+      };
+      for (final (index, entry) in activity.indexed) {
+        final counterparty = entry.to;
+        final expected = paid.contains(counterparty)
+            ? const <LookalikeMatch>[]
+            : findLookalikes(
+                counterparty,
+                known.map((recipient) => recipient.address),
+                prefixLength: prefix,
+                suffixLength: suffix,
+              );
+        final found = byIndex[index]?.imitates ?? const <LookalikeMatch>[];
+        expect(
+          found.map((match) => (match.imitated, match.sharedLength)),
+          expected.map((match) => (match.imitated, match.sharedLength)),
+          reason: 'entry $index, window $prefix and $suffix',
+        );
+      }
+      expect(suspects, isNotEmpty);
+    }
   });
 
   test('the results cannot be changed by the caller', () {

@@ -269,4 +269,44 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+    "draws decoys from the phrase's own list, whatever language says",
+    (tester) async {
+      final spanish = MnemonicWords.generate(language: Language.spanish);
+      List<String> choices() => [
+        for (final button in tester.widgetList<OutlinedButton>(
+          find.byType(OutlinedButton),
+        ))
+          (button.child! as Text).data!,
+      ];
+
+      await tester.pumpWidget(
+        wrap(
+          MnemonicVerifyScreen(
+            words: spanish,
+            screenProtection: const ScreenProtection.none(),
+            onVerified: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(choices(), hasLength(4));
+      expect(choices().every(Language.spanish.isValid), isTrue);
+
+      await tester.pumpWidget(
+        wrap(
+          MnemonicVerifyScreen(
+            key: const Key('explicit'),
+            words: spanish,
+            screenProtection: const ScreenProtection.none(),
+            language: Language.english,
+            onVerified: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(choices().every(Language.spanish.isValid), isTrue);
+    },
+  );
 }

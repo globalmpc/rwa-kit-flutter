@@ -1,0 +1,26 @@
+name: approval_guard
+description: Show what a signing request lets others do with a Flutter wallet's tokens, before the user signs. Reads Permit, Permit2, approve, EIP-3009 and EIP-7702 requests offline.
+version: 0.1.0
+homepage: https://globalmpc.tech
+repository: https://github.com/globalmpc/rwa-kit-flutter
+issue_tracker: https://github.com/globalmpc/rwa-kit-flutter/issues
+topics:
+  - wallet
+  - security
+  - ethereum
+  - evm
+  - web3
+
+environment:
+  sdk: ^3.8.0
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  pointycastle: ">=3.9.1 <5.0.0"
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

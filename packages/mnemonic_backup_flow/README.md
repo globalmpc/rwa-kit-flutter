@@ -48,18 +48,26 @@ What the flow guarantees:
 The package cannot block screenshots by itself; that needs platform code, and your app most likely already has a plugin for it. Wrap it:
 
 ```dart
-// with no_screenshot
+// with no_screenshot: screenshotOff() answers false when it did not take effect, for example in
+// an iOS build running on a Mac. Throw then, so the screen reports it and the words stay hidden.
 final screenProtection = ScreenProtection.callbacks(
-  protect: () => NoScreenshot.instance.screenshotOff(),
+  protect: () async {
+    if (!await NoScreenshot.instance.screenshotOff()) {
+      throw StateError('screenshot protection did not switch on');
+    }
+  },
   release: () => NoScreenshot.instance.screenshotOn(),
 );
 
-// with screen_protector
+// with screen_protector: preventScreenshotOn works on Android and iOS. Its protectDataLeakageOn
+// is Android only and does nothing on iOS, so the words would show unprotected there.
 final screenProtection = ScreenProtection.callbacks(
-  protect: () => ScreenProtector.protectDataLeakageOn(),
-  release: () => ScreenProtector.protectDataLeakageOff(),
+  protect: () => ScreenProtector.preventScreenshotOn(),
+  release: () => ScreenProtector.preventScreenshotOff(),
 );
 ```
+
+Check the plugin's documentation for each platform you ship. A `protect()` that completes without protecting anything shows the words unprotected, and the package cannot tell.
 
 **Each screen protects on entry and releases on exit, on its own.** If your app pushes a second protected screen while the first is still animating out, the first screen's `release()` runs when it is disposed, after the second screen's `protect()`, and a plugin that treats the two as one switch ends up off. Two ways to avoid that: do not overlap two protected screens, or hold the plugin around your own route stack and pass `ScreenProtection.none()` to the screens; wait for your own `protect()` to complete before pushing them, since a screen given `none()` shows the words on its first frame. `showMnemonicBackupFlow` does the latter: its reveal and verify steps share one protected route.
 
@@ -97,7 +105,16 @@ MnemonicImportScreen(
 )
 ```
 
-The reveal screen keeps the words covered until the user taps Show the words. `obscureUntilShown: false` shows them as soon as the protection is active. The import screen turns autocorrect and suggestions off, accepts any whitespace between words, ignores letter case, hides the field while the app is not in the foreground, empties the clipboard after a paste, and reports three problems separately: a wrong word count (with the count), a word that is not in the list (with the word), and a checksum mismatch.
+The reveal screen keeps the words covered until the user taps Show the words. `obscureUntilShown: false` shows them as soon as the protection is active. The import screen:
+
+- turns autocorrect and suggestions off, and asks the keyboard not to learn from the field (Android's incognito mode);
+- hides the field while the app is not in the foreground;
+- empties the clipboard after a paste, whether it came from the Paste button, which fills the field, or from Paste in the field's own menu or a keyboard shortcut, which go in at the cursor. Text that the keyboard app inserts by itself, such as a clipboard suggestion above the keys, arrives as typing, and the package cannot tell it apart. With `allowPaste: false`, neither the menu nor a shortcut Flutter handles pastes;
+- leaves Cut, Copy, Share, Look Up and Search Web out of the field's menu, and does nothing on a copy or cut shortcut, since each sends the phrase somewhere it stays. These clipboard rules cover the menu and the shortcuts Flutter handles. Paths the platform handles itself pass them by, as in earlier versions: on the web, the browser's own menu and shortcuts; on Android, the cut, copy and paste keys of a keyboard's editing panel; on iOS, the three-finger copy and paste gestures, and on iPad the keyboard's shortcut bar. There a copy can reach the clipboard and a paste can leave the phrase on it, even with `allowPaste: false`. On iOS, Paste in the field's menu reads the clipboard as the Paste button does, so iOS asks the user to allow it unless they allowed this app in Settings;
+- accepts the phrase as notes apps write it: any whitespace or commas between words, any letter case, a period after a word, and numbered lists such as `1. abandon` or `1) abandon`. A numbered list is read in the order of its numbers when they run from 1 to the word count once each, so two columns copied row by row come back in order; otherwise it is refused rather than guessed;
+- reports three problems separately: a wrong word count (with the count), a word that is not in the list (with the word), and a checksum mismatch.
+
+The screens scroll when they do not fit, as on a phone in landscape or with large text.
 
 ## Your own design system
 
@@ -129,7 +146,8 @@ MnemonicBackupFlowBuilder(
 
 - **The secret is only handed over when it may be painted.** `words`, `challenge` and the import `controller` are null unless the phase is `MnemonicSecretPhase.visible` (and, for the words, the user has asked to see them). The other phases are `preparing`, `protectionFailed` and `hidden`; `strings.placeholder(phase)` gives the text for each.
 - **Callbacks check again when they are called.** One kept by a sheet built once does nothing after the words are covered again, the app has left the foreground, or the verify step has moved to the next challenge.
-- **Copy and paste report back.** `onCopy` and `onPaste` complete with whether they worked, so you can show `strings.copiedFor` or `strings.copyFailed`, and `strings.pasteFailed`. The import error is a `MnemonicFormatException`; `strings.importError(error)` gives its text, and an edit clears it.
+- **Copy and paste report back.** `onCopy`, `onPaste` and `onPasteAtCursor` complete with whether they worked, so you can show `strings.copiedFor` or `strings.copyFailed`, and `strings.pasteFailed`. The import error is a `MnemonicFormatException`; `strings.importError(error)` gives its text, and an edit clears it.
+- **Your import field is yours to harden.** Set `autocorrect: false`, `enableSuggestions: false` and `enableIMEPersonalizedLearning: false`. Send every paste through the state, which empties the clipboard: a Paste button calls `onPaste`, which fills the field; the field's own `contextMenuBuilder` Paste and `Actions` that map `PasteTextIntent` call `onPasteAtCursor`, which goes in at the cursor. Map `CopySelectionTextIntent` to an action that does nothing, so a copy or cut shortcut does not put the phrase on the clipboard, as `MnemonicImportScreen` does.
 - **Test your own pages** with a `MnemonicRevealState`, `MnemonicVerifyState` or `MnemonicImportState` built directly; in the app, take the one the builder hands over.
 
 ## Text and languages
@@ -137,13 +155,15 @@ MnemonicBackupFlowBuilder(
 Every string has an English default and can be replaced through `MnemonicBackupStrings`. Texts that carry a number or a word are functions:
 
 ```dart
-const strings = MnemonicBackupStrings(
+final strings = MnemonicBackupStrings(
   revealTitle: 'Deine Wiederherstellungsphrase',
   verifyPrompt: (position) => 'Wähle Wort Nr. $position',
 );
 ```
 
-Word lists follow `bip39_mnemonic`: pass `language: Language.spanish` (or any other it supports) to `MnemonicWords.generate` and `MnemonicWords.parse`. The phrase remembers it as `words.language`, and the verify step of `showMnemonicBackupFlow` and of the builders draws its decoys from that list, so the right word is never the only one from the phrase's own list. `MnemonicVerifyScreen` takes a `language` of its own, which must match the phrase.
+Word lists follow `bip39_mnemonic`: pass `language: Language.spanish` (or any other it supports) to `MnemonicWords.generate` and `MnemonicWords.parse`. The phrase remembers it as `words.language`, and every verify step draws its decoys from that list, so the right word is never the only one from the phrase's own list. The `language` of the verify steps and the flow applies only to a phrase class your app implements, which has no list of its own.
+
+For a Japanese phrase, `words.sentence` joins the words with a plain space, which `MnemonicWords.parse` reads back. Hand the words to `bip39_mnemonic` as a list, `Mnemonic.fromWords(words: words.words, language: Language.japanese)`: its `Mnemonic.fromSentence` splits a Japanese sentence on the ideographic space (U+3000) only.
 
 ## Handling the phrase in code
 
