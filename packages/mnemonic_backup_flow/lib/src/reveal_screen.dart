@@ -84,29 +84,42 @@ Widget materialRevealView(
   return Scaffold(
     appBar: AppBar(title: Text(strings.revealTitle)),
     body: SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(strings.revealWarning, style: theme.textTheme.bodyMedium),
-            const SizedBox(height: 16),
-            Expanded(child: _body(state, strings, theme)),
-            if (state.allowCopy)
-              TextButton.icon(
-                onPressed: onCopy == null
-                    ? null
-                    : () => _copy(context, onCopy, state, strings),
-                icon: const Icon(Icons.copy),
-                label: Text(strings.copy),
+      // One scroll view for the whole page, so the buttons stay reachable on a phone in landscape
+      // and with large text. When everything fits, the words fill the space between the warning
+      // and the buttons, as they always have.
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.all(16),
+            sliver: SliverFillRemaining(
+              hasScrollBody: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    strings.revealWarning,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 16),
+                  Expanded(child: _body(state, strings, theme)),
+                  if (state.allowCopy)
+                    TextButton.icon(
+                      onPressed: onCopy == null
+                          ? null
+                          : () => _copy(context, onCopy, state, strings),
+                      icon: const Icon(Icons.copy),
+                      label: Text(strings.copy),
+                    ),
+                  const SizedBox(height: 8),
+                  FilledButton(
+                    onPressed: state.onConfirmed,
+                    child: Text(strings.revealConfirm),
+                  ),
+                ],
               ),
-            const SizedBox(height: 8),
-            FilledButton(
-              onPressed: state.onConfirmed,
-              child: Text(strings.revealConfirm),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     ),
   );
@@ -145,36 +158,27 @@ Widget _body(
   }
   final words = state.words;
   if (words == null) {
-    // A scroll view, not a column that must fit: two of these screens can share a short
-    // route, and a column taller than that space is an overflow.
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return SingleChildScrollView(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      strings.revealCovered,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyLarge,
-                    ),
-                    const SizedBox(height: 16),
-                    OutlinedButton(
-                      onPressed: state.onShow,
-                      child: Text(strings.revealShow),
-                    ),
-                  ],
-                ),
-              ),
+    // No scroll view or LayoutBuilder of its own: the page scrolls as a whole and measures this
+    // part to decide how tall it must be.
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              strings.revealCovered,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyLarge,
             ),
-          ),
-        );
-      },
+            const SizedBox(height: 16),
+            OutlinedButton(
+              onPressed: state.onShow,
+              child: Text(strings.revealShow),
+            ),
+          ],
+        ),
+      ),
     );
   }
   return _WordGrid(words: words);
@@ -190,29 +194,25 @@ class _WordGrid extends StatelessWidget {
     final theme = Theme.of(context);
     // Selection is disabled so the words cannot be copied through a long press; copying, when the
     // app allows it, goes through the button and its timed clipboard clearing.
+    // No scroll view of its own: the page scrolls as a whole.
     return SelectionContainer.disabled(
-      child: SingleChildScrollView(
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (var index = 0; index < words.length; index++)
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  '${index + 1}. ${words[index]}',
-                  style: theme.textTheme.bodyLarge,
-                ),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (var index = 0; index < words.length; index++)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(8),
               ),
-          ],
-        ),
+              child: Text(
+                '${index + 1}. ${words[index]}',
+                style: theme.textTheme.bodyLarge,
+              ),
+            ),
+        ],
       ),
     );
   }

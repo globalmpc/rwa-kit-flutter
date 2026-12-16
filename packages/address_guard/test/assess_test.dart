@@ -208,6 +208,78 @@ void main() {
     },
   );
 
+  group('a saved address that imitates another known recipient', () {
+    // The planted transfer it was copied from is older than the screened history, so no suspect
+    // names it: the resemblance is the only evidence left.
+    final withBook = [
+      ...known,
+      KnownRecipient(
+        poison,
+        RecipientProvenance.confirmedByUser,
+        label: 'Supplier',
+      ),
+    ];
+
+    test('is a look-alike, without its label', () {
+      final check = assessRecipient(poison, known: withBook);
+      expect(check.verdict, RecipientVerdict.lookalike);
+      expect(check.reasons, [
+        RecipientReason.noChecksum,
+        RecipientReason.imitatesKnownRecipient,
+      ]);
+      expect(check.knownRecipient, isNull);
+      expect(check.lookalikes.single.imitated, paid);
+    });
+
+    test('is a look-alike before a checksum complaint', () {
+      final check = assessRecipient(
+        flipFirstLetter(toChecksumAddress(poison)),
+        known: withBook,
+      );
+      expect(check.verdict, RecipientVerdict.lookalike);
+      expect(check.reasons.first, RecipientReason.checksumMismatch);
+    });
+
+    test('leaves the paid address it resembles known', () {
+      final check = assessRecipient(paid, known: withBook);
+      expect(check.verdict, RecipientVerdict.known);
+      expect(check.reasons.last, RecipientReason.othersShareEnds);
+    });
+
+    test('stays known once the user has paid it', () {
+      final paidToo = [
+        ...withBook,
+        KnownRecipient(poison, RecipientProvenance.sentByOwner),
+      ];
+      final check = assessRecipient(poison, known: paidToo);
+      expect(check.verdict, RecipientVerdict.known);
+      expect(check.knownRecipient?.label, 'Supplier');
+    });
+
+    test('flags and is flagged by another saved address', () {
+      final bothSaved = [
+        KnownRecipient(paid, RecipientProvenance.confirmedByUser),
+        KnownRecipient(poison, RecipientProvenance.confirmedByUser),
+      ];
+      expect(
+        assessRecipient(paid, known: bothSaved).verdict,
+        RecipientVerdict.lookalike,
+      );
+      expect(
+        assessRecipient(poison, known: bothSaved).verdict,
+        RecipientVerdict.lookalike,
+      );
+    });
+
+    test('is not flagged by a batch row', () {
+      final saved = [
+        KnownRecipient(poison, RecipientProvenance.confirmedByUser),
+      ];
+      final check = assessRecipient(poison, known: saved, batch: [paid]);
+      expect(check.verdict, RecipientVerdict.known);
+    });
+  });
+
   test('a known address that is also a batch row is reported once', () {
     final check = assessRecipient(poison, known: known, batch: [paid]);
     expect(check.lookalikes, hasLength(1));
@@ -311,7 +383,7 @@ void main() {
       ];
       expect(
         assessRecipient(poison, known: saved).verdict,
-        RecipientVerdict.known,
+        RecipientVerdict.lookalike,
       );
       final check = assessRecipient(
         poison,

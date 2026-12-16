@@ -27,6 +27,17 @@ void main() {
     return captured;
   }
 
+  /// The field's own menu, as its contextMenuBuilder draws it now.
+  AdaptiveTextSelectionToolbar fieldMenu(WidgetTester tester) {
+    final field = tester.widget<TextField>(find.byType(TextField));
+    final editable = find.byType(EditableText);
+    final menu = field.contextMenuBuilder!(
+      tester.element(editable),
+      tester.state<EditableTextState>(editable),
+    );
+    return menu as AdaptiveTextSelectionToolbar;
+  }
+
   testWidgets('imports a typed phrase', (tester) async {
     final imported = await pumpImport(tester);
     await tester.pump();
@@ -262,5 +273,202 @@ void main() {
     await tester.pump();
 
     expect(find.text('Paste'), findsNothing);
+  });
+
+  testWidgets('asks the keyboard not to learn the phrase', (tester) async {
+    await pumpImport(tester);
+    await tester.pump();
+
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.enableIMEPersonalizedLearning, isFalse);
+    expect(field.autocorrect, isFalse);
+    expect(field.enableSuggestions, isFalse);
+  });
+
+  testWidgets(
+    'the field menu offers only Paste and Select all, and its Paste empties the clipboard',
+    (tester) async {
+      // On the clipboard before the field is built, which is when the field looks at it.
+      final clipboard = FakeClipboard()
+        ..install(tester)
+        ..text = 'zoo';
+      await pumpImport(tester);
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'abandon ability');
+      final editable = tester.state<EditableTextState>(
+        find.byType(EditableText),
+      );
+      // A selection, so the platform would offer Cut, Copy and more.
+      editable.userUpdateTextEditingValue(
+        editable.textEditingValue.copyWith(
+          selection: const TextSelection(baseOffset: 0, extentOffset: 7),
+        ),
+        SelectionChangedCause.longPress,
+      );
+      await tester.pump();
+      final offered = editable.contextMenuButtonItems.map((item) => item.type);
+      expect(offered, contains(ContextMenuButtonType.copy));
+      expect(offered, contains(ContextMenuButtonType.paste));
+
+      final field = tester.widget<TextField>(find.byType(TextField));
+      final menu = fieldMenu(tester);
+      final expected = [
+        ContextMenuButtonType.paste,
+        if (offered.contains(ContextMenuButtonType.selectAll))
+          ContextMenuButtonType.selectAll,
+      ];
+      final shown = menu.buttonItems!.map((item) => item.type).toList();
+      expect(shown, expected, reason: 'the platform offered $offered');
+
+      // Over the selected word, as a paste goes everywhere else.
+      menu.buttonItems!.first.onPressed!();
+      await tester.pump();
+      expect(field.controller!.text, 'zoo ability');
+      expect(
+        field.controller!.selection,
+        const TextSelection.collapsed(offset: 3),
+      );
+      expect(clipboard.text, '');
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets('a keyboard-shortcut paste empties the clipboard too', (
+    tester,
+  ) async {
+    final clipboard = FakeClipboard()..install(tester);
+    clipboard.text = specVector12;
+    await pumpImport(tester);
+    await tester.pump();
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      specVector12,
+    );
+    expect(clipboard.text, '');
+  });
+
+  testWidgets('without paste allowed, neither the menu nor a shortcut pastes', (
+    tester,
+  ) async {
+    final clipboard = FakeClipboard()..install(tester);
+    clipboard.text = specVector12;
+    await pumpImport(tester, allowPaste: false);
+    await tester.pump();
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller!.text, isEmpty);
+    expect(clipboard.text, specVector12);
+
+    final menu = fieldMenu(tester);
+    expect(
+      menu.buttonItems!.map((item) => item.type),
+      isNot(contains(ContextMenuButtonType.paste)),
+    );
+  });
+
+  testWidgets('with nothing on the clipboard, the field menu offers no Paste', (
+    tester,
+  ) async {
+    FakeClipboard().install(tester);
+    await pumpImport(tester);
+    await tester.pump();
+    expect(
+      fieldMenu(tester).buttonItems!.map((item) => item.type),
+      isNot(contains(ContextMenuButtonType.paste)),
+    );
+  });
+
+  testWidgets('a shortcut paste goes in at the cursor, after typed words', (
+    tester,
+  ) async {
+    final words = specVector12.split(' ');
+    final clipboard = FakeClipboard()
+      ..install(tester)
+      ..text = words.last;
+    await pumpImport(tester);
+    await tester.pump();
+    await tester.enterText(
+      find.byType(TextField),
+      '${words.take(11).join(' ')} ',
+    );
+    await tester.pump();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      specVector12,
+    );
+    expect(clipboard.text, '');
+  });
+
+  testWidgets('the Paste button fills the field, in place of typed words', (
+    tester,
+  ) async {
+    final clipboard = FakeClipboard()
+      ..install(tester)
+      ..text = specVector12;
+    await pumpImport(tester);
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'abandon');
+    await tester.pump();
+
+    await tester.tap(find.text('Paste'));
+    await tester.pump();
+
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      specVector12,
+    );
+    expect(clipboard.text, '');
+  });
+
+  testWidgets('copy and cut shortcuts leave the phrase off the clipboard', (
+    tester,
+  ) async {
+    final clipboard = FakeClipboard()
+      ..install(tester)
+      ..text = 'zoo';
+    await pumpImport(tester);
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), specVector12);
+    await tester.pump();
+    final controller = tester
+        .widget<TextField>(find.byType(TextField))
+        .controller!;
+    controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: specVector12.length,
+    );
+    await tester.pump();
+
+    for (final key in [LogicalKeyboardKey.keyC, LogicalKeyboardKey.keyX]) {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(clipboard.text, 'zoo', reason: '$key');
+      expect(controller.text, specVector12, reason: '$key');
+    }
   });
 }

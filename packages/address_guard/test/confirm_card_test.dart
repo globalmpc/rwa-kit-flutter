@@ -357,6 +357,28 @@ void main() {
           .join();
       expect(shown, checksummed);
     });
+
+    testWidgets('runs left to right in a right-to-left app', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Directionality(
+            textDirection: TextDirection.rtl,
+            child: Scaffold(
+              body: SizedBox(width: 800, child: AddressText(address: paid)),
+            ),
+          ),
+        ),
+      );
+      final texts = tester.widgetList<Text>(find.byType(Text)).toList();
+      // `0x`, then the ten groups of four, in the order they must be read.
+      expect(texts, hasLength(11));
+      final lefts = [
+        for (final text in texts) tester.getTopLeft(find.byWidget(text)).dx,
+      ];
+      for (var i = 1; i < lefts.length; i++) {
+        expect(lefts[i], greaterThan(lefts[i - 1]), reason: 'group $i');
+      }
+    });
   });
 
   testWidgets(

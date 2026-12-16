@@ -86,24 +86,78 @@ List<LookalikeMatch> findLookalikes(
   final matches = <LookalikeMatch>[];
   for (final entry in others) {
     final other = addressBody(entry);
-    if (!seen.add(other) || other == body) continue;
-    final head = sharedHead(body, other);
-    if (head < prefixLength) continue;
-    // The two differ at index `head`, so the shared end can never reach back over it.
-    final tail = sharedTail(body, other);
-    if (tail < suffixLength) continue;
-    matches.add(
-      LookalikeMatch(
-        imitated: '0x$other',
-        source: source,
-        prefix: body.substring(0, head),
-        suffix: body.substring(40 - tail),
-        candidateMiddle: body.substring(head, 40 - tail),
-        imitatedMiddle: other.substring(head, 40 - tail),
-      ),
-    );
+    if (!seen.add(other)) continue;
+    final match = _compare(body, other, prefixLength, suffixLength, source);
+    if (match != null) matches.add(match);
   }
   return closestFirst(matches);
+}
+
+/// [others] read once and grouped by their first `prefixLength` characters, for finding the
+/// look-alikes of many candidates in the same list, such as every counterparty in an account's
+/// history. A look-alike shares at least that many opening characters with the address it
+/// imitates, so only the group that opens like the candidate can hold one. [find] returns what
+/// [findLookalikes] would, without comparing each candidate with every address.
+///
+/// Throws [FormatException] when an entry of [others] is not an EVM address, and [ArgumentError]
+/// for a window that leaves no middle.
+class LookalikeIndex {
+  LookalikeIndex(
+    Iterable<String> others, {
+    this.prefixLength = defaultPrefixLength,
+    this.suffixLength = defaultSuffixLength,
+    this.source = MatchSource.knownRecipient,
+  }) {
+    checkWindow(prefixLength, suffixLength);
+    final seen = <String>{};
+    for (final entry in others) {
+      final body = addressBody(entry);
+      if (!seen.add(body)) continue;
+      // Insertion order is the order of `others`, which [closestFirst] keeps among equals.
+      (_groups[body.substring(0, prefixLength)] ??= []).add(body);
+    }
+  }
+
+  final int prefixLength;
+  final int suffixLength;
+  final MatchSource source;
+  final Map<String, List<String>> _groups = {};
+
+  /// The addresses [candidate] imitates, closest copy first, as [findLookalikes] reports them.
+  /// Throws [FormatException] when [candidate] is not an EVM address.
+  List<LookalikeMatch> find(String candidate) {
+    final body = addressBody(candidate);
+    final group = _groups[body.substring(0, prefixLength)] ?? const <String>[];
+    return closestFirst([
+      for (final other in group)
+        ?_compare(body, other, prefixLength, suffixLength, source),
+    ]);
+  }
+}
+
+/// [body] compared with [other], both 40 lower-case hex characters: the match when [body]
+/// imitates [other], or null when it does not or is the same address.
+LookalikeMatch? _compare(
+  String body,
+  String other,
+  int prefixLength,
+  int suffixLength,
+  MatchSource source,
+) {
+  if (other == body) return null;
+  final head = sharedHead(body, other);
+  if (head < prefixLength) return null;
+  // The two differ at index `head`, so the shared end can never reach back over it.
+  final tail = sharedTail(body, other);
+  if (tail < suffixLength) return null;
+  return LookalikeMatch(
+    imitated: '0x$other',
+    source: source,
+    prefix: body.substring(0, head),
+    suffix: body.substring(40 - tail),
+    candidateMiddle: body.substring(head, 40 - tail),
+    imitatedMiddle: other.substring(head, 40 - tail),
+  );
 }
 
 /// How many of the 40 lower-case hex characters [a] and [b] share at the start.

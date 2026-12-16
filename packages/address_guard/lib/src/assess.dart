@@ -44,8 +44,9 @@ enum RecipientReason {
   /// ([RecipientProvenance.confirmedByUser]) and has not paid from this history.
   savedRecipient,
 
-  /// Other known recipients share both ends with this known one. Reported for completeness; it
-  /// does not make a known recipient suspect.
+  /// Other known recipients share both ends with this one, which the user has paid. Reported for
+  /// completeness; it does not make a paid recipient suspect. A recipient that is only saved and
+  /// shares its ends with another known recipient is a [RecipientVerdict.lookalike] instead.
   othersShareEnds,
 
   /// Imitates a known recipient: one the user has paid or saved.
@@ -97,7 +98,8 @@ class RecipientCheck {
   /// The matching known recipient: set when [verdict] is [RecipientVerdict.known], and when it is
   /// [RecipientVerdict.badChecksum] for a known address whose casing was edited, so the user still
   /// sees whose address it is. Never set for [RecipientVerdict.lookalike], even for a saved
-  /// address that planted a transfer: its label must not vouch for it on the warning.
+  /// address that planted a transfer or imitates another known recipient: its label must not
+  /// vouch for it on the warning.
   final KnownRecipient? knownRecipient;
 
   /// Every address the candidate resembles: matches with the known recipients first (including
@@ -136,12 +138,17 @@ class RecipientCheck {
 /// copied from the history is how the attack succeeds. Only a recipient the owner has really paid
 /// outranks it. Pass suspects screened for the same account and chain as [known].
 ///
+/// An address that is only saved is also a look-alike when it imitates another known recipient,
+/// with or without [suspects]: the planted transfer it was copied from may be older than the
+/// history the app screened.
+///
 /// The checks run in order of how much they should stop a payment, and the first that decides
 /// wins:
 ///
 /// 1. Not an address: [RecipientVerdict.invalid].
 /// 2. An exact known recipient, unless its casing contradicts the checksum, or it is only saved
-///    and was flagged in [suspects]: [RecipientVerdict.known]. An exact match outranks
+///    and either was flagged in [suspects] or imitates another known recipient:
+///    [RecipientVerdict.known]. An exact match with a recipient the user has paid outranks
 ///    resemblance, because flagging a recipient the user really pays teaches people to ignore the
 ///    warning.
 /// 3. Imitates a known recipient or a batch entry, or was flagged in [suspects]:
@@ -240,10 +247,11 @@ RecipientCheck assessRecipient(
   );
 
   // A planted transfer outranks an address-book entry, because saving the look-alike copied from
-  // the history is the attack succeeding. It never outranks the owner's own signed payment.
-  if (match.isNotEmpty && (!planted || paidByOwner)) {
-    // The bytes are a known recipient's, so it cannot be imitating another one. Altered casing
-    // still means someone edited it, which is worth stopping for.
+  // the history is the attack succeeding. So does the resemblance itself: the planted transfer
+  // may be older than the history the app screened. Neither outranks the owner's own payment.
+  if (match.isNotEmpty && (paidByOwner || (!planted && knownMatches.isEmpty))) {
+    // A recipient the user paid, or a saved one that resembles no other: the bytes are the ones
+    // the user chose. Altered casing still means someone edited it, which is worth stopping for.
     if (checksum == ChecksumState.mismatch) {
       return result(RecipientVerdict.badChecksum, knownRecipient: match.first);
     }

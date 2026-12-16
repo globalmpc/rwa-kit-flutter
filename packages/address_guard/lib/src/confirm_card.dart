@@ -34,7 +34,7 @@ import 'strings.dart';
 /// verdict, its reasons, the known recipient's label, or the addresses it imitates differ, so a
 /// recipient swapped while the card is open is never confirmed by an earlier tick. To ask again for the same address, give the
 /// card a new [Key]. Check the confirmation against the transaction with
-/// [ConfirmedRecipient.matches] just before signing.
+/// [ConfirmedRecipient.checkTransaction] just before signing.
 class RecipientConfirmCard extends StatefulWidget {
   const RecipientConfirmCard({
     super.key,
@@ -235,7 +235,8 @@ const int _shownMatches = 3;
 ///
 /// The characters between the first [prefixLength] and the last [suffixLength] are bold, because
 /// they are the part people skip. With [compareWith], every character that differs from it is
-/// also highlighted. Casing is shown as given.
+/// also highlighted. Casing is shown as given. The groups always run left to right, also in a
+/// right-to-left app, because an address is compared with its source in that order.
 class AddressText extends StatelessWidget {
   const AddressText({
     super.key,
@@ -311,21 +312,26 @@ class AddressText extends StatelessWidget {
       container: true,
       label: strings.addressSemantics(groups),
       excludeSemantics: true,
-      child: Wrap(
-        spacing: 6,
-        runSpacing: 4,
-        children: [
-          Text('0x', style: base),
-          for (var group = 0; group < 10; group++)
-            Text.rich(
-              TextSpan(
-                children: [
-                  for (var index = group * 4; index < group * 4 + 4; index++)
-                    charSpan(characters[index]),
-                ],
+      // A Wrap follows the ambient direction, which would put `0x` on the right and the groups in
+      // reverse order in an Arabic, Hebrew, Persian or Urdu app.
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            Text('0x', style: base),
+            for (var group = 0; group < 10; group++)
+              Text.rich(
+                TextSpan(
+                  children: [
+                    for (var index = group * 4; index < group * 4 + 4; index++)
+                      charSpan(characters[index]),
+                  ],
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

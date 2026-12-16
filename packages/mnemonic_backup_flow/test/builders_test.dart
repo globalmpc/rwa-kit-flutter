@@ -701,6 +701,40 @@ void main() {
       },
     );
 
+    testWidgets(
+      'onPasteAtCursor goes in at the cursor, over a selection; onPaste replaces the text',
+      (tester) async {
+        final clipboard = FakeClipboard()..install(tester);
+        final latest = Latest<MnemonicImportState>();
+        await tester.pumpWidget(import(latest, RecordingScreenProtection()));
+        await tester.pumpAndSettle();
+        final controller = latest.value.controller!;
+
+        // No cursor in the field yet: the paste fills it.
+        clipboard.text = 'abandon ability';
+        expect(await latest.value.onPasteAtCursor!(), isTrue);
+        await tester.pump();
+        expect(controller.text, 'abandon ability');
+        expect(clipboard.text, '');
+
+        controller.selection = const TextSelection(
+          baseOffset: 8,
+          extentOffset: 15,
+        );
+        clipboard.text = 'able';
+        expect(await latest.value.onPasteAtCursor!(), isTrue);
+        await tester.pump();
+        expect(controller.text, 'abandon able');
+        expect(controller.selection, const TextSelection.collapsed(offset: 12));
+
+        controller.selection = const TextSelection.collapsed(offset: 7);
+        clipboard.text = specVector12;
+        expect(await latest.value.onPaste!(), isTrue);
+        await tester.pump();
+        expect(controller.text, specVector12);
+      },
+    );
+
     testWidgets('a phrase can be submitted again, for an app that stayed', (
       tester,
     ) async {
@@ -728,6 +762,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(latest.value.allowPaste, isFalse);
       expect(latest.value.onPaste, isNull);
+      expect(latest.value.onPasteAtCursor, isNull);
       expect(latest.value.onSubmit, isNotNull);
     });
   });
@@ -957,6 +992,65 @@ void main() {
       Language.spanish,
     );
   });
+
+  testWidgets(
+    "decoys come from the phrase's own list; language serves a phrase class of the app's own",
+    (tester) async {
+      final spanish = MnemonicWords.generate(language: Language.spanish);
+      final verify = Latest<MnemonicVerifyState>();
+      Widget step(MnemonicWords phrase, Language? language) => plain(
+        MnemonicVerifyBuilder(
+          key: UniqueKey(),
+          words: phrase,
+          language: language,
+          screenProtection: RecordingScreenProtection(),
+          onVerified: () {},
+          builder: (context, state) {
+            verify.value = state;
+            return const SizedBox();
+          },
+        ),
+      );
+      bool spanishChoices() =>
+          verify.value.challenge!.choices.every(Language.spanish.isValid);
+
+      await tester.pumpWidget(step(spanish, Language.english));
+      await tester.pumpAndSettle();
+      expect(spanishChoices(), isTrue, reason: 'the explicit list loses');
+
+      await tester.pumpWidget(step(_OwnWords(spanish.words), Language.spanish));
+      await tester.pumpAndSettle();
+      expect(spanishChoices(), isTrue, reason: 'no list of its own');
+
+      // The flow takes the same rule.
+      final reveal = Latest<MnemonicRevealState>();
+      await tester.pumpWidget(
+        plain(
+          MnemonicBackupFlowBuilder(
+            words: spanish,
+            language: Language.english,
+            screenProtection: RecordingScreenProtection(),
+            onVerified: () {},
+            waitingBuilder: (context, phase) => const SizedBox(),
+            revealBuilder: (context, state) {
+              reveal.value = state;
+              return const SizedBox();
+            },
+            verifyBuilder: (context, state) {
+              verify.value = state;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      reveal.value.onShow!();
+      await tester.pump();
+      reveal.value.onConfirmed!();
+      await tester.pump();
+      expect(spanishChoices(), isTrue, reason: 'the flow');
+    },
+  );
 
   test('a phrase made in another isolate keeps its language', () async {
     final spanish = await Isolate.run(
